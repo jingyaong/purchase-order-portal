@@ -13,7 +13,7 @@ Open `C:\Projects\purchase-order-portal-app` in VS Code. This folder contains bo
 
 Follow the [local setup instructions](README.md#run-locally) to set up PostgreSQL and run both apps.
 
-**All five milestones are complete.** Try the [live portfolio demo](https://purchase-order-portal-zeta.vercel.app) or see the [README](README.md#portfolio-demo) for the recorded walkthrough, local setup, and verification checks.
+**All five milestones are complete.** Try the [live portfolio demo](https://purchase-order-portal-beta.vercel.app) or see the [README](README.md#portfolio-demo) for the recorded walkthrough, local setup, and verification checks.
 
 ## First release
 

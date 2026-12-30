@@ -6,7 +6,7 @@ The Purchase Order Portal uses a Spring Boot API, a React and TypeScript fronten
 
 The demo follows a purchase request from draft to approval and shows the numbered purchase order and decision history. The sample requests and accounts are fictional.
 
-[Open the live portal](https://purchase-order-portal-zeta.vercel.app) or [watch the captioned demo](https://purchase-order-portal-zeta.vercel.app/demo/purchase-order-demo.webm). A copy of the [recording](demo/purchase-order-demo.webm) is included here.
+[Open the live portal](https://purchase-order-portal-beta.vercel.app) or [watch the captioned demo](https://purchase-order-portal-beta.vercel.app/demo/purchase-order-demo.webm). A copy of the [recording](demo/purchase-order-demo.webm) is included here.
 
 ## Run locally
 
