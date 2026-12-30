@@ -6,7 +6,9 @@ An employee drafts a purchase request and sends it to an approver. Approval crea
 
 ## Portfolio demo
 
-[**Open the live portal**](https://purchase-order-portal-beta.vercel.app) · [**Watch the 53-second walkthrough**](https://purchase-order-portal-beta.vercel.app/demo/purchase-order-demo.webm) · [Recording in this repo](demo/purchase-order-demo.webm) · [API guide](#try-the-api-with-swagger-ui) · [Run locally](#run-locally)
+[**Open the live portal**](https://purchase-order-portal-beta.vercel.app) · [**Watch the 55-second walkthrough**](https://purchase-order-portal-beta.vercel.app/demo/purchase-order-demo.webm) · [Recording in this repo](demo/purchase-order-demo.webm) · [API guide](#try-the-api-with-swagger-ui) · [Run locally](#run-locally)
+
+On the [sign-in screen](demo/sign-in.png), select **Requester** to create a draft or **Approver** to review submitted requests. You can also enter the demo credentials below.
 
 | Sign in as | Email | Demo password |
 | --- | --- | --- |
@@ -15,12 +17,12 @@ An employee drafts a purchase request and sends it to an approver. Approval crea
 
 **These accounts are shared.** Use fictional data only. Other visitors can see or change requests under the same account. Create your own examples and keep track of their request numbers.
 
-![Requester workspace with supplier search, status and date filters, and four requests in different stages](demo/requests.png)
+![My requests with search, status filter, sort controls and four requests in different stages](demo/requests.png)
 
 ### Two requests to try
 
-1. **Draft CRUD · 0:00–0:24** — As the requester, select **New request**, choose a supplier and add three label packs at MYR 12.50 each. Save the draft, reopen it from **My requests**, change the quantity to four and save again. The total changes from MYR 37.50 to MYR 50.00. Delete your draft and confirm its number.
-2. **Approval · 0:24–0:53** — Create a second request for two monitors at MYR 580 each. Save and submit it. Sign out, sign in as the approver and find the request by number in **Awaiting decision**. Enter a note, approve it and open **View purchase order**.
+1. **Draft CRUD · 0:00–0:26** — As the requester, select **New request**, choose a supplier and add three label packs at MYR 12.50 each. Save the draft, reopen it from **My requests**, change the quantity to four and save again. The total changes from MYR 37.50 to MYR 50.00. Select **Delete draft**, check the draft number in the dialog and confirm.
+2. **Approval · 0:26–0:55** — Create a second request for two monitors at MYR 580 each. Save and submit it. Sign out, select **Approver** and find the request by number in **Awaiting decision**. Enter a note, select **Approve and issue order**, then **View purchase order**.
 
 The recording shows request #6 becoming [order PO-000006 for MYR 1,160.00](demo/order.png). Your request and order numbers will vary.
 
@@ -38,9 +40,9 @@ Spring Security checks the session, role and CSRF token. The controller maps HTT
 
 | What could go wrong? | How the portal handles it | Integration test |
 | --- | --- | --- |
-| An approver clicks twice | A row lock serializes decisions. An identical retry returns the existing result, and a unique constraint permits only one order per request. | [Concurrent approvals](api/src/test/java/com/example/purchaseorder/PurchaseOrderWorkflowTest.java#L303) |
-| Order creation fails after approval | The status change, history entry and order share a transaction. A failed insert leaves the request submitted and ready to retry. | [Rollback](api/src/test/java/com/example/purchaseorder/PurchaseOrderWorkflowTest.java#L322) |
-| A requester deletes someone else’s draft | The owner check runs before any items are removed. The API returns `404` for another requester's draft. | [Ownership and CSRF](api/src/test/java/com/example/purchaseorder/PurchaseOrderWorkflowTest.java#L201) |
+| An approver clicks twice | A row lock serializes decisions. An identical retry returns the existing result, and a unique constraint permits only one order per request. | [Concurrent approvals](api/src/test/java/com/example/purchaseorder/PurchaseOrderWorkflowTest.java#L315) |
+| Order creation fails after approval | The status change, history entry and order share a transaction. A failed insert leaves the request submitted and ready to retry. | [Rollback](api/src/test/java/com/example/purchaseorder/PurchaseOrderWorkflowTest.java#L334) |
+| A requester deletes someone else’s draft | The owner check runs before any items are removed. The API returns `404` for another requester's draft. | [Ownership and CSRF](api/src/test/java/com/example/purchaseorder/PurchaseOrderWorkflowTest.java#L213) |
 
 ### Data model
 
