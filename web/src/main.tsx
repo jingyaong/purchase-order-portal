@@ -92,7 +92,7 @@ function App() {
         )}
         {view.screen === 'signed-out' && (
           <section className="panel" aria-labelledby="sign-in-title">
-            <h1 id="sign-in-title">Sign in</h1>
+            <h1 id="sign-in-title">Sign in to the portal</h1>
             <form onSubmit={handleSignIn}>
               <label htmlFor="email">Email</label>
               <input id="email" name="email" type="email" autoComplete="username" required />
