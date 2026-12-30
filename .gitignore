@@ -1,0 +1,8 @@
+/api/target/
+/web/dist/
+/web/node_modules/
+*.tsbuildinfo
+*.local
+.env
+.env.*
+!/api/.env.example

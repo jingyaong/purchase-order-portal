@@ -1,0 +1,25 @@
+spring:
+  config:
+    import: "optional:file:./.env[.properties]"
+  application:
+    name: purchase-order-portal
+  jackson:
+    deserialization:
+      accept-float-as-int: false
+  datasource:
+    url: "${DB_JDBC_URL:jdbc:postgresql://${PGHOST_UNPOOLED:${PGHOST:127.0.0.1}}:${PGPORT:5432}/${PGDATABASE:purchase_order_portal}?sslmode=${DB_SSL_MODE:prefer}}"
+    username: ${DB_USERNAME:${PGUSER:purchase_order}}
+    password: ${DB_PASSWORD:${PGPASSWORD}}
+  session:
+    jdbc:
+      initialize-schema: never
+
+server:
+  address: ${SERVER_ADDRESS:127.0.0.1}
+  port: ${PORT:8080}
+  servlet:
+    session:
+      cookie:
+        name: JSESSIONID
+        same-site: lax
+        secure: ${SESSION_COOKIE_SECURE:false}
