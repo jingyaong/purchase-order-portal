@@ -1,4 +1,4 @@
-package com.example.purchaseorder;
+package com.example.purchaseorder.seed;
 
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.ApplicationArguments;

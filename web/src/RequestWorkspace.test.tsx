@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { Decision, PurchaseOrder, RequestDetail, RequestStatus, Supplier } from './api'
+import type { Decision, PurchaseOrder, RequestDetail, RequestPage, RequestStatus, RequestSummary, Supplier } from './api'
 import { RequestWorkspace } from './RequestWorkspace'
 
 const suppliers: Supplier[] = [{ id: 1, name: 'Banyan Office Supply' }]
@@ -36,12 +36,16 @@ function respond(body: unknown, status = 200) {
   network.mockResolvedValueOnce(Response.json(body, { status }))
 }
 
+function respondPage(items: RequestSummary[], page = 0, totalItems = items.length, size = 10) {
+  respond({ items, page, size, totalItems } satisfies RequestPage)
+}
+
 function provideCsrf() {
   respond({ headerName: 'X-CSRF-TOKEN', token: 'test-token' })
 }
 
 it('shows loading and empty states for a requester with no drafts', async () => {
-  respond([])
+  respondPage([])
   render(<RequestWorkspace role="REQUESTER" suppliers={suppliers} />)
 
   expect(screen.getByRole('status').textContent).toBe('Loading requests…')
@@ -51,24 +55,100 @@ it('shows loading and empty states for a requester with no drafts', async () => 
 
 it('lets an approver retry a failed queue load and switch to the decided list', async () => {
   network.mockRejectedValueOnce(new TypeError('Failed to fetch'))
-  respond([])
+  respondPage([])
   render(<RequestWorkspace role="APPROVER" suppliers={[]} />)
 
   expect((await screen.findByRole('alert')).textContent).toBe('Could not load requests.')
   fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
   expect(await screen.findByText('No requests are awaiting a decision.')).toBeTruthy()
 
-  respond([])
+  respondPage([])
   fireEvent.click(screen.getByRole('button', { name: 'Decided' }))
   expect(await screen.findByText('No decisions have been recorded yet.')).toBeTruthy()
   expect(network).toHaveBeenLastCalledWith('/api/requests?decided=true', expect.anything())
 })
 
+it('combines search, status and sort, returns to page one and clears filters', async () => {
+  respondPage([draft.summary], 0, 2, 1)
+  render(<RequestWorkspace role="REQUESTER" suppliers={suppliers} />)
+  expect((await screen.findByRole<HTMLButtonElement>('button', { name: 'Previous' })).disabled).toBe(true)
+  respondPage([{ ...draft.summary, id: 8 }], 1, 2, 1)
+  fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+  expect(await screen.findByText('Page 2 of 2')).toBeTruthy()
+  expect(network).toHaveBeenLastCalledWith('/api/requests?page=1', expect.anything())
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Next' }).disabled).toBe(true)
+
+  respondPage([draft.summary])
+  fireEvent.change(screen.getByLabelText('Status'), { target: { value: 'DRAFT' } })
+  expect(await screen.findByText('Request #7')).toBeTruthy()
+  expect(network).toHaveBeenLastCalledWith('/api/requests?status=DRAFT', expect.anything())
+  respondPage([draft.summary])
+  fireEvent.change(screen.getByLabelText('Last updated'), { target: { value: 'oldest' } })
+  await screen.findByText('Request #7')
+  respondPage([])
+  const search = screen.getByRole('searchbox')
+  fireEvent.change(search, { target: { value: '  #99 ' } })
+  expect(await screen.findByText('No requests match your filters.')).toBeTruthy()
+  expect(network).toHaveBeenLastCalledWith('/api/requests?search=%2399&status=DRAFT&sort=oldest', expect.anything())
+
+  respondPage([draft.summary])
+  fireEvent.click(screen.getByRole('button', { name: 'Reset filters' }))
+  expect(await screen.findByText('1–1 of 1 request')).toBeTruthy()
+  expect(network).toHaveBeenLastCalledWith('/api/requests', expect.anything())
+  expect(screen.getByRole<HTMLInputElement>('searchbox').value).toBe('')
+})
+
+it('offers only decision statuses in Decided and clears status when returning to the pending queue', async () => {
+  respondPage([submitted.summary])
+  render(<RequestWorkspace role="APPROVER" suppliers={[]} />)
+  await screen.findByText('Request #7')
+  expect(screen.queryByLabelText('Status')).toBeNull()
+  respondPage([])
+  fireEvent.click(screen.getByRole('button', { name: 'Decided' }))
+  await screen.findByText('No decisions have been recorded yet.')
+  const status = screen.getByLabelText<HTMLSelectElement>('Status')
+  expect(Array.from(status.options, option => option.value)).toEqual(['', 'APPROVED', 'REJECTED'])
+  respondPage([])
+  fireEvent.change(status, { target: { value: 'APPROVED' } })
+  await screen.findByText('No requests match your filters.')
+  expect(network).toHaveBeenLastCalledWith('/api/requests?decided=true&status=APPROVED', expect.anything())
+  respondPage([submitted.summary])
+  fireEvent.click(screen.getByRole('button', { name: 'Awaiting decision' }))
+  await screen.findByText('Request #7')
+  expect(network).toHaveBeenLastCalledWith('/api/requests', expect.anything())
+})
+
+it('returns to the previous filtered page after deleting the only draft on the last page', async () => {
+  vi.stubGlobal('confirm', () => true)
+  const first = { ...draft.summary, id: 8 }
+  respondPage([first], 0, 2, 1)
+  render(<RequestWorkspace role="REQUESTER" suppliers={suppliers} />)
+  await screen.findByText('Page 1 of 2')
+  respondPage([first], 0, 2, 1)
+  fireEvent.change(screen.getByLabelText('Status'), { target: { value: 'DRAFT' } })
+  const next = await screen.findByRole('button', { name: 'Next' })
+  respondPage([draft.summary], 1, 2, 1)
+  fireEvent.click(next)
+  respond(draft)
+  fireEvent.click(await screen.findByRole('button', { name: 'Request #7' }))
+  const remove = await screen.findByRole('button', { name: 'Delete draft' })
+  provideCsrf()
+  network.mockResolvedValueOnce(new Response(null, { status: 204 }))
+  respondPage([], 1, 1, 1)
+  respondPage([first], 0, 1, 1)
+  fireEvent.click(remove)
+  expect(await screen.findByText('Request #8')).toBeTruthy()
+  expect(network.mock.calls.slice(-2).map(([url]) => url)).toEqual([
+    '/api/requests?status=DRAFT&page=1', '/api/requests?status=DRAFT',
+  ])
+})
+
 it('keeps draft input after a failed save and lets the requester submit after saving', async () => {
-  respond([])
+  respondPage([])
   render(<RequestWorkspace role="REQUESTER" suppliers={suppliers} />)
   await screen.findByText('You haven’t created a purchase request yet.')
   fireEvent.click(screen.getByRole('button', { name: 'New request' }))
+  expect(screen.queryByRole('button', { name: 'Delete draft' })).toBeNull()
   fireEvent.change(screen.getByLabelText('Supplier'), { target: { value: '1' } })
   fireEvent.click(screen.getByRole('button', { name: 'Add line item' }))
   fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'Packing sleeves' } })
@@ -89,6 +169,7 @@ it('keeps draft input after a failed save and lets the requester submit after sa
   respond(draft, 201)
   fireEvent.click(screen.getByRole('button', { name: 'Save draft' }))
   expect(await screen.findByText('Draft saved.')).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Delete draft' })).toBeTruthy()
   expect(screen.getByText('MYR 39.90')).toBeTruthy()
 
   provideCsrf()
@@ -96,6 +177,49 @@ it('keeps draft input after a failed save and lets the requester submit after sa
   fireEvent.click(screen.getByRole('button', { name: 'Submit for approval' }))
   await screen.findByRole('heading', { name: 'History' })
   expect(screen.getByRole('status').textContent).toBe('Submitted')
+  expect(screen.queryByRole('button', { name: 'Delete draft' })).toBeNull()
+})
+
+async function openDraft() {
+  respondPage([draft.summary])
+  respond(draft)
+  render(<RequestWorkspace role="REQUESTER" suppliers={suppliers} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Request #7' }))
+  return screen.findByRole('button', { name: 'Delete draft' })
+}
+
+it('only deletes a confirmed draft and refreshes the list after an empty 204 response', async () => {
+  const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true)
+  vi.stubGlobal('confirm', confirm)
+  const button = await openDraft()
+  const callsBeforeCancel = network.mock.calls.length
+  fireEvent.click(button)
+  expect(confirm).toHaveBeenCalledWith(expect.stringContaining('#7'))
+  expect(network).toHaveBeenCalledTimes(callsBeforeCancel)
+
+  provideCsrf()
+  network.mockResolvedValueOnce(new Response(null, { status: 204 }))
+  respondPage([])
+  fireEvent.click(button)
+  expect(button.matches(':disabled')).toBe(true)
+  expect(await screen.findByText('You haven’t created a purchase request yet.')).toBeTruthy()
+  const deletes = network.mock.calls.filter(([, options]) => options?.method === 'DELETE')
+  expect(deletes).toHaveLength(1)
+  expect(deletes[0][0]).toBe('/api/requests/7')
+  expect(new Headers(deletes[0][1]?.headers).get('X-CSRF-TOKEN')).toBe('test-token')
+  expect(network).toHaveBeenLastCalledWith('/api/requests', expect.anything())
+})
+
+it('keeps unsaved edits and shows the API error when deletion fails', async () => {
+  vi.stubGlobal('confirm', () => true)
+  const button = await openDraft()
+  fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'Paper sleeves' } })
+  provideCsrf()
+  respond({ detail: 'Only draft requests can be changed.' }, 409)
+  fireEvent.click(button)
+  expect((await screen.findByRole('alert')).textContent).toBe('Only draft requests can be changed.')
+  expect(screen.getByDisplayValue('Paper sleeves')).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Back to requests' }).matches(':disabled')).toBe(false)
 })
 
 const decisions: { action: Decision; status: RequestStatus; button: string; note: string; orderId: number | null }[] = [
@@ -104,7 +228,7 @@ const decisions: { action: Decision; status: RequestStatus; button: string; note
 ]
 
 it.each(decisions)('records $action in history and shows the order when issued', async ({ action, status, button, note, orderId }) => {
-  respond([submitted.summary])
+  respondPage([submitted.summary])
   respond(submitted)
   render(<RequestWorkspace role="APPROVER" suppliers={[]} />)
   fireEvent.click(await screen.findByRole('button', { name: 'Request #7' }))

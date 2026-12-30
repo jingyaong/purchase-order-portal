@@ -11,6 +11,21 @@ export type Supplier = {
 
 export type RequestStatus = 'DRAFT' | 'SUBMITTED' | 'APPROVED' | 'REJECTED'
 
+export type RequestQuery = {
+  decided: boolean
+  search: string
+  status: RequestStatus | ''
+  sort: 'newest' | 'oldest'
+  page: number
+}
+
+export type RequestPage = {
+  items: RequestSummary[]
+  page: number
+  size: number
+  totalItems: number
+}
+
 export type RequestSummary = {
   id: number
   supplierId: number
@@ -101,19 +116,30 @@ export async function signOut(): Promise<void> {
   if (!response.ok) throw new Error('Could not sign out. Try again.')
 }
 
-async function requestResult<T>(request: Promise<Response>, fallback: string): Promise<T> {
+async function checkedResponse(request: Promise<Response>, fallback: string): Promise<Response> {
   const response = await request.catch((failure: unknown) => {
     if (failure instanceof TypeError) throw new Error(fallback)
     throw failure
   })
-  if (response.ok) return response.json().catch(() => { throw new Error(fallback) })
+  if (response.ok) return response
   if (response.status === 401) throw new Error('Your session expired. Sign in again to continue.')
   const problem = await response.json().catch(() => null)
   throw new Error(typeof problem?.detail === 'string' ? problem.detail : fallback)
 }
 
-export async function listRequests(signal: AbortSignal, decided: boolean): Promise<RequestSummary[]> {
-  const path = decided ? '/api/requests?decided=true' : '/api/requests'
+async function requestResult<T>(request: Promise<Response>, fallback: string): Promise<T> {
+  const response = await checkedResponse(request, fallback)
+  return response.json().catch(() => { throw new Error(fallback) })
+}
+
+export async function listRequests(signal: AbortSignal, query: RequestQuery): Promise<RequestPage> {
+  const params = new URLSearchParams()
+  if (query.decided) params.set('decided', 'true')
+  if (query.search) params.set('search', query.search)
+  if (query.status) params.set('status', query.status)
+  if (query.sort !== 'newest') params.set('sort', query.sort)
+  if (query.page > 0) params.set('page', String(query.page))
+  const path = params.size ? `/api/requests?${params}` : '/api/requests'
   return requestResult(fetch(path, { signal }), 'Could not load requests.')
 }
 
@@ -128,6 +154,10 @@ export async function saveDraft(draft: DraftInput, id?: number): Promise<Request
     body: JSON.stringify(draft),
   })
   return requestResult(response, 'Could not save your draft.')
+}
+
+export async function deleteDraft(id: number): Promise<void> {
+  await checkedResponse(writeWithCsrf(`/api/requests/${id}`, { method: 'DELETE' }), 'Could not delete your draft.')
 }
 
 export async function submitRequest(id: number): Promise<RequestDetail> {

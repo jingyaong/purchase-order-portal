@@ -63,6 +63,87 @@ class PurchaseOrderWorkflowTest {
     }
 
     @Test
+    void swaggerIsDisabledOutsideTheDocsProfile() throws Exception {
+        var requester = signIn(REQUESTER);
+        assertThat(requester.get("/v3/api-docs").statusCode()).isEqualTo(404);
+        assertThat(requester.get("/swagger-ui/index.html").statusCode()).isEqualTo(404);
+    }
+
+    @Test
+    void searchAndPaginationUseTheSameVisibleRowsAndStableOrdering() throws Exception {
+        var owner = signIn(REQUESTER);
+        var other = signIn(OTHER_REQUESTER);
+        var approver = signIn(APPROVER);
+        long supplier = db.sql("INSERT INTO suppliers (name) VALUES ('North Valley Stationery') RETURNING id")
+                .query(Long.class).single();
+        var ids = db.sql("""
+                INSERT INTO purchase_requests (supplier_id, requester_id, updated_at)
+                SELECT :supplier, u.id, now() FROM users u CROSS JOIN generate_series(1, 3)
+                WHERE u.email = :email RETURNING id
+                """).param("supplier", supplier).param("email", REQUESTER)
+                .query(Long.class).list().stream().sorted().toList();
+        db.sql("""
+                INSERT INTO purchase_requests (supplier_id, requester_id)
+                SELECT :supplier, id FROM users WHERE email = :email
+                """).param("supplier", supplier).param("email", OTHER_REQUESTER).update();
+
+        String filtered = REQUESTS + "?search=vAlLeY&status=DRAFT&size=2";
+        var first = parse(owner.get(filtered), 200);
+        assertThat(first.path("page").asInt()).isZero();
+        assertThat(first.path("size").asInt()).isEqualTo(2);
+        assertThat(first.path("totalItems").asLong()).isEqualTo(3);
+        assertThat(requestIds(first)).containsExactly(ids.get(2), ids.get(1));
+        var second = parse(owner.get(filtered + "&page=1"), 200);
+        assertThat(second.path("page").asInt()).isEqualTo(1);
+        assertThat(requestIds(second)).containsExactly(ids.get(0));
+        var beyond = parse(owner.get(filtered + "&page=2"), 200);
+        assertThat(requestIds(beyond)).isEmpty();
+        assertThat(beyond.path("totalItems").asLong()).isEqualTo(3);
+        assertThat(requestIds(parse(owner.get(filtered + "&sort=oldest"), 200)))
+                .containsExactly(ids.get(0), ids.get(1));
+
+        String byId = REQUESTS + "?search=%23" + ids.get(0);
+        var match = parse(owner.get(byId), 200);
+        assertThat(match.path("size").asInt()).isEqualTo(10);
+        assertThat(requestIds(match)).containsExactly(ids.get(0));
+        assertEmptyPage(other.get(byId));
+        assertEmptyPage(approver.get(byId));
+        assertEmptyPage(owner.get(REQUESTS + "?search=valley&status=APPROVED"));
+        assertEmptyPage(owner.get(REQUESTS + "?search=%25"));
+        assertEmptyPage(owner.get(REQUESTS + "?search=9223372036854775808"));
+
+        // A more recent update takes priority over the request-number tie-breaker.
+        db.sql("UPDATE purchase_requests SET updated_at = clock_timestamp() WHERE id = :id")
+                .param("id", ids.get(0)).update();
+        assertThat(requestIds(parse(owner.get(filtered), 200))).containsExactly(ids.get(0), ids.get(2));
+    }
+
+    @Test
+    void statusAndIdFiltersCannotBypassTheApproverQueue() throws Exception {
+        var owner = signIn(REQUESTER);
+        var approver = signIn(APPROVER);
+        long id = createSubmittedRequest(owner);
+        String byId = REQUESTS + "?search=" + id;
+        assertThat(requestIds(parse(approver.get(byId + "&status=SUBMITTED"), 200))).containsExactly(id);
+        assertEmptyPage(approver.get(byId + "&decided=true"));
+        parse(approver.write("POST", requestPath(id) + "/decision", decisionBody("REJECT", "Needs a quote.")), 200);
+        assertEmptyPage(approver.get(byId + "&status=REJECTED"));
+        assertEmptyPage(approver.get(byId + "&decided=true&status=APPROVED"));
+        var decided = parse(approver.get(byId + "&decided=true&status=REJECTED"), 200);
+        assertThat(requestIds(decided)).containsExactly(id);
+        assertThat(decided.path("totalItems").asLong()).isEqualTo(1);
+    }
+
+    @Test
+    void invalidListParametersReturnBadRequest() throws Exception {
+        var owner = signIn(REQUESTER);
+        for (String query : List.of("page=-1", "page=abc", "size=0", "size=101", "sort=random", "status=CLOSED")) {
+            var problem = parse(owner.get(REQUESTS + "?" + query), 400);
+            assertThat(problem.path("detail").asString()).isNotBlank();
+        }
+    }
+
+    @Test
     void requesterSubmitsDraftAndOpensApprovedOrder() throws Exception {
         var requester = signIn(REQUESTER);
         var approver = signIn(APPROVER);
@@ -92,6 +173,62 @@ class PurchaseOrderWorkflowTest {
         assertThat(order.path("items")).isEqualTo(updated.path("items"));
         assertThat(Instant.parse(order.path("summary").path("issuedAt").asString()))
                 .isEqualTo(Instant.parse(decision.path("occurredAt").asString()));
+    }
+
+    @Test
+    void deletingDraftRemovesItsItemsAndLeavesOtherDraftsIntact() throws Exception {
+        var requester = signIn(REQUESTER);
+        long otherId = createDraft(requester, List.of(item("Labels", 1, "0.10")));
+        long id = createDraft(requester, List.of(item("Packing sleeves", 1, "19.95")));
+        String path = requestPath(id);
+        var edited = parse(requester.write("PUT", path, draftBody(List.of(
+                item("Packing sleeves", 3, "19.95"), item("Labels", 2, "0.10")))), 200);
+        assertThat(edited.path("summary").path("total").asString()).isEqualTo("60.05");
+        assertThat(parse(requester.get(path), 200)).isEqualTo(edited);
+
+        var deleted = requester.write("DELETE", path, null);
+        assertThat(deleted.statusCode()).isEqualTo(204);
+        assertThat(deleted.body()).isEmpty();
+        assertThat(db.sql("SELECT count(*) FROM purchase_request_items WHERE request_id = :id")
+                .param("id", id).query(Long.class).single()).isZero();
+        assertThat(requestIds(parse(requester.get(REQUESTS), 200))).contains(otherId).doesNotContain(id);
+        assertThat(parse(requester.get(requestPath(otherId)), 200).path("items").size()).isEqualTo(1);
+        assertThat(requester.get(path).statusCode()).isEqualTo(404);
+        assertThat(requester.write("DELETE", path, null).statusCode()).isEqualTo(404);
+    }
+
+    @Test
+    void deletingDraftRequiresItsOwnerAndCsrfToken() throws Exception {
+        var requester = signIn(REQUESTER);
+        var other = signIn(OTHER_REQUESTER);
+        var approver = signIn(APPROVER);
+        String path = requestPath(createDraft(requester, List.of(item("Labels", 2, "0.10"))));
+        var original = parse(requester.get(path), 200);
+
+        assertThat(other.write("DELETE", path, null).statusCode()).isEqualTo(404);
+        assertThat(approver.write("DELETE", path, null).statusCode()).isEqualTo(403);
+        assertThat(requester.send(requester.request(path).DELETE().build()).statusCode()).isEqualTo(403);
+        assertThat(parse(requester.get(path), 200)).isEqualTo(original);
+    }
+
+    @Test
+    void deletionAfterSubmissionPreservesItemsHistoryAndOrders() throws Exception {
+        var requester = signIn(REQUESTER);
+        var approver = signIn(APPROVER);
+        for (String decision : List.of("APPROVE", "REJECT")) {
+            String path = requestPath(createSubmittedRequest(requester));
+            var submitted = parse(requester.get(path), 200);
+            assertThat(requester.write("DELETE", path, null).statusCode()).isEqualTo(409);
+            assertThat(parse(requester.get(path), 200)).isEqualTo(submitted);
+
+            var decided = parse(approver.write("POST", path + "/decision", decisionBody(decision, "Reviewed.")), 200);
+            assertThat(requester.write("DELETE", path, null).statusCode()).isEqualTo(409);
+            assertThat(parse(requester.get(path), 200)).isEqualTo(decided);
+            if (decision.equals("APPROVE")) {
+                var order = parse(requester.get(orderPath(decided.path("purchaseOrderId").asLong())), 200);
+                assertThat(order.path("items")).isEqualTo(submitted.path("items"));
+            }
+        }
     }
 
     @Test
@@ -258,8 +395,15 @@ class PurchaseOrderWorkflowTest {
         return detail.path("summary").path("status").asString();
     }
 
-    private static List<Long> requestIds(JsonNode list) {
-        return StreamSupport.stream(list.spliterator(), false).map(row -> row.path("id").asLong()).toList();
+    private static void assertEmptyPage(HttpResponse<String> response) {
+        var page = parse(response, 200);
+        assertThat(page.path("totalItems").asLong()).isZero();
+        assertThat(requestIds(page)).isEmpty();
+    }
+
+    private static List<Long> requestIds(JsonNode page) {
+        assertThat(page.path("items").isArray()).isTrue();
+        return StreamSupport.stream(page.path("items").spliterator(), false).map(row -> row.path("id").asLong()).toList();
     }
 
     private static String requestPath(long id) {
@@ -274,12 +418,12 @@ class PurchaseOrderWorkflowTest {
         return String.format(Locale.ROOT, "PO-%06d", requestId);
     }
 
-    private static JsonNode parse(HttpResponse<String> response, int expectedStatus) {
+    static JsonNode parse(HttpResponse<String> response, int expectedStatus) {
         assertThat(response.statusCode()).as("Response for %s", response.uri()).isEqualTo(expectedStatus);
         return JSON.readTree(response.body());
     }
 
-    private static final class PortalClient {
+    static final class PortalClient {
         private final String base;
         private final HttpClient client = HttpClient.newBuilder().cookieHandler(new CookieManager()).build();
 

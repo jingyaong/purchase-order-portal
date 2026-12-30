@@ -1,5 +1,7 @@
-package com.example.purchaseorder;
+package com.example.purchaseorder.controller;
 
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.web.csrf.CsrfToken;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -19,11 +21,13 @@ class PortalController {
         this.jdbc = jdbc;
     }
 
+    @Operation(tags = "Session", summary = "Get a CSRF token before login or a write")
     @GetMapping("/csrf")
-    CsrfResponse csrf(CsrfToken token) {
+    CsrfResponse csrf(@Parameter(hidden = true) CsrfToken token) {
         return new CsrfResponse(token.getHeaderName(), token.getToken());
     }
 
+    @Operation(tags = "Session", summary = "Read the signed-in account and role")
     @GetMapping("/session")
     Account session(Principal principal) {
         return jdbc.sql("SELECT display_name, email, role FROM users WHERE email = :email")
@@ -33,6 +37,7 @@ class PortalController {
                 .single();
     }
 
+    @Operation(tags = "Suppliers", summary = "List supplier IDs and names for draft requests")
     @GetMapping("/suppliers")
     List<Supplier> suppliers() {
         return jdbc.sql("SELECT id, name FROM suppliers ORDER BY name")

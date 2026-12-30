@@ -1,8 +1,9 @@
-package com.example.purchaseorder;
+package com.example.purchaseorder.config;
 
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
 import org.springframework.http.HttpMethod;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -19,8 +20,13 @@ import java.util.Locale;
 class SecurityConfiguration {
 
     @Bean
-    SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
+    SecurityFilterChain securityFilterChain(HttpSecurity http, Environment environment) throws Exception {
         String[] publicFiles = {"/", "/index.html", "/assets/**", "/demo/purchase-order-demo.webm"};
+        if (environment.matchesProfiles("docs")) {
+            http.authorizeHttpRequests(requests -> requests.requestMatchers(HttpMethod.GET,
+                    "/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs", "/v3/api-docs/**", "/v3/api-docs.yaml")
+                    .permitAll());
+        }
         return http
                 .authorizeHttpRequests(requests -> requests
                         .requestMatchers("/actuator/health", "/api/csrf").permitAll()

@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import type { SubmitEvent } from 'react'
-import { saveDraft, submitRequest } from './api'
+import { deleteDraft, saveDraft, submitRequest } from './api'
 import type { RequestDetail, Supplier } from './api'
 import { formatMyr } from './requestFormatting'
 
@@ -26,7 +26,7 @@ export function DraftEditor({ request, suppliers, onBack, onSaved }: Props) {
   })) ?? [])
   const nextKey = useRef(items.length)
   const [dirty, setDirty] = useState(false)
-  const [action, setAction] = useState<'save' | 'submit' | null>(null)
+  const [action, setAction] = useState<'save' | 'submit' | 'delete' | null>(null)
   const [error, setError] = useState('')
   const [saved, setSaved] = useState(false)
 
@@ -70,6 +70,21 @@ export function DraftEditor({ request, suppliers, onBack, onSaved }: Props) {
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Could not save your draft.')
     } finally {
+      setAction(null)
+    }
+  }
+
+  async function handleDelete() {
+    if (id === undefined || action !== null) return
+    if (!window.confirm(`Delete draft #${id} and all its line items? This cannot be undone.`)) return
+    setAction('delete')
+    setError('')
+    setSaved(false)
+    try {
+      await deleteDraft(id)
+      onBack()
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Could not delete your draft.')
       setAction(null)
     }
   }
@@ -145,6 +160,11 @@ export function DraftEditor({ request, suppliers, onBack, onSaved }: Props) {
           {saved && !dirty && <p className="form-message" role="status">Draft saved.</p>}
           {error && <p className="error form-message" role="alert">{error}</p>}
           <div className="request-actions">
+            {id !== undefined && (
+              <button type="button" className="button outline delete-draft" onClick={handleDelete}>
+                {action === 'delete' ? 'Deleting…' : 'Delete draft'}
+              </button>
+            )}
             <button type="submit" className="button outline" disabled={suppliers.length === 0}>
               {action === 'save' ? 'Saving…' : 'Save draft'}
             </button>
