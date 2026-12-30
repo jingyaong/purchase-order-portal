@@ -32,6 +32,8 @@ class SecurityConfiguration {
                         .requestMatchers("/actuator/health", "/api/csrf").permitAll()
                         .requestMatchers(HttpMethod.GET, publicFiles).permitAll()
                         .requestMatchers(HttpMethod.HEAD, publicFiles).permitAll()
+                        .requestMatchers(HttpMethod.GET, FrontendRoutes.PATHS).permitAll()
+                        .requestMatchers(HttpMethod.HEAD, FrontendRoutes.PATHS).permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/requests", "/api/requests/*", "/api/purchase-orders/*")
                         .hasAnyRole("REQUESTER", "APPROVER")
                         .requestMatchers(HttpMethod.POST, "/api/requests/*/decision").hasRole("APPROVER")

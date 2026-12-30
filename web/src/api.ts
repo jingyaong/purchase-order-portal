@@ -132,13 +132,18 @@ async function requestResult<T>(request: Promise<Response>, fallback: string): P
   return response.json().catch(() => { throw new Error(fallback) })
 }
 
-export async function listRequests(signal: AbortSignal, query: RequestQuery): Promise<RequestPage> {
+export function requestParams(query: RequestQuery): URLSearchParams {
   const params = new URLSearchParams()
   if (query.decided) params.set('decided', 'true')
   if (query.search) params.set('search', query.search)
   if (query.status) params.set('status', query.status)
   if (query.sort !== 'newest') params.set('sort', query.sort)
   if (query.page > 0) params.set('page', String(query.page))
+  return params
+}
+
+export async function listRequests(signal: AbortSignal, query: RequestQuery): Promise<RequestPage> {
+  const params = requestParams(query)
   const path = params.size ? `/api/requests?${params}` : '/api/requests'
   return requestResult(fetch(path, { signal }), 'Could not load requests.')
 }

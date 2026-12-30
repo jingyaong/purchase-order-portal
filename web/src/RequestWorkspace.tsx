@@ -1,12 +1,31 @@
-import { useEffect, useState } from 'react'
-import { listRequests, readRequest } from './api'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Navigate, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
+import {
+  ArrowDownUp, ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, FileText, Inbox,
+  ListFilter, Plus, RotateCcw, Search, SearchX,
+} from 'lucide-react'
+import { listRequests, readRequest, requestParams } from './api'
 import type { Account, RequestDetail, RequestPage, RequestQuery, RequestStatus as Status, Supplier } from './api'
 import { DraftEditor } from './DraftEditor'
-import { RequestReview, RequestStatus } from './RequestReview'
+import { PurchaseOrderView, RequestReview, RequestStatus } from './RequestReview'
 import { formatMyr, statusLabels } from './requestFormatting'
 
-type Selection = { id?: number }
 const initialQuery: RequestQuery = { decided: false, search: '', status: '', sort: 'newest', page: 0 }
+const requesterStatuses: Status[] = ['DRAFT', 'SUBMITTED', 'APPROVED', 'REJECTED']
+const decidedStatuses: Status[] = ['APPROVED', 'REJECTED']
+
+function readQuery(params: URLSearchParams, approver: boolean): RequestQuery {
+  const decided = approver && params.get('decided') === 'true'
+  const statuses = approver ? decidedStatuses : requesterStatuses
+  const page = Number(params.get('page'))
+  return {
+    decided,
+    search: params.get('search')?.trim() ?? '',
+    status: approver && !decided ? '' : statuses.find(status => status === params.get('status')) ?? '',
+    sort: params.get('sort') === 'oldest' ? 'oldest' : 'newest',
+    page: Number.isInteger(page) && page > 0 && page <= 2147483647 ? page : 0,
+  }
+}
 
 type ListProps = {
   approver: boolean
@@ -15,24 +34,63 @@ type ListProps = {
 }
 
 export function RequestWorkspace({ role, suppliers }: { role: Account['role']; suppliers: Supplier[] }) {
-  const [selection, setSelection] = useState<Selection | null>(null)
-  const [query, setQuery] = useState(initialQuery)
   const approver = role === 'APPROVER'
+  const canCreate = !approver && suppliers.length > 0
+  return (
+    <Routes>
+      <Route path="/requests" element={<RequestDashboard approver={approver} canCreate={canCreate} />} />
+      <Route path="/requests/:id" element={<RequestRoute approver={approver} suppliers={suppliers} />} />
+      <Route path="/orders/:id" element={<OrderRoute />} />
+      <Route path="*" element={<Navigate to="/requests" replace />} />
+    </Routes>
+  )
+}
+
+function validId(value: string) {
+  return /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value))
+}
+
+function OrderRoute() {
+  const { id = '' } = useParams()
+  if (!validId(id)) return <Navigate to="/requests" replace />
+  return <PurchaseOrderView key={id} id={Number(id)} />
+}
+
+function RequestRoute({ approver, suppliers }: { approver: boolean; suppliers: Supplier[] }) {
+  const { id = '' } = useParams()
+  const isNew = id === 'new' && !approver && suppliers.length > 0
+  if (!isNew && !validId(id)) return <Navigate to="/requests" replace />
+  return <RequestScreen id={isNew ? undefined : Number(id)} approver={approver} suppliers={suppliers} />
+}
+
+function RequestDashboard({ approver, canCreate }: { approver: boolean; canCreate: boolean }) {
+  const navigate = useNavigate()
+  const [params, setParams] = useSearchParams()
+  const query = useMemo(() => readQuery(params, approver), [params, approver])
+  const setQuery = useCallback((next: RequestQuery) => {
+    setParams(requestParams(next), { replace: true })
+  }, [setParams])
+
+  function openRequest(id: number | 'new') {
+    navigate(`/requests/${id}`, { state: { fromList: true } })
+  }
 
   function switchQueue(decided: boolean) {
     setQuery({ ...query, decided, status: '', page: 0 })
   }
 
-  if (selection) {
-    return <RequestScreen key={selection.id ?? 'new'} id={selection.id} approver={approver}
-      suppliers={suppliers} onBack={() => setSelection(null)} />
-  }
-
   return (
     <section aria-labelledby="requests-title">
       <div className="request-heading">
-        <h1 id="requests-title">{approver ? 'Approval queue' : 'My requests'}</h1>
-        {!approver && suppliers.length > 0 && <button className="button primary" onClick={() => setSelection({})}>New request</button>}
+        <div>
+          <h1 id="requests-title">{approver ? 'Approval queue' : 'My requests'}</h1>
+          <p className="muted">{approver
+            ? 'Review submitted purchases and track your decisions.'
+            : 'Manage drafts and track your purchase requests.'}</p>
+        </div>
+        {canCreate && (
+          <button className="button primary" onClick={() => openRequest('new')}><Plus />New request</button>
+        )}
       </div>
       {approver && (
         <div className="queue-filters" role="group" aria-label="Filter requests">
@@ -40,17 +98,19 @@ export function RequestWorkspace({ role, suppliers }: { role: Account['role']; s
           <button className="button outline" aria-pressed={query.decided} onClick={() => switchQueue(true)}>Decided</button>
         </div>
       )}
-      {!approver && suppliers.length === 0 && <p className="muted">A supplier is required to start a new request.</p>}
-      <RequestFilters approver={approver} query={query} onChange={setQuery} />
-      <RequestList key={JSON.stringify(query)} approver={approver} query={query} onChange={setQuery}
-        onOpen={id => setSelection({ id })} />
+      {!approver && !canCreate && <p className="muted">A supplier is required to start a new request.</p>}
+      <div className="panel list-panel">
+        <RequestFilters approver={approver} query={query} onChange={setQuery} />
+        <RequestList key={JSON.stringify(query)} approver={approver} query={query} onChange={setQuery}
+          onOpen={openRequest} />
+      </div>
     </section>
   )
 }
 
 function RequestFilters({ approver, query, onChange }: ListProps) {
   const [search, setSearch] = useState(query.search)
-  const statuses: Status[] = approver ? ['APPROVED', 'REJECTED'] : ['DRAFT', 'SUBMITTED', 'APPROVED', 'REJECTED']
+  const statuses = approver ? decidedStatuses : requesterStatuses
 
   useEffect(() => {
     if (search.trim() === query.search) return
@@ -65,30 +125,35 @@ function RequestFilters({ approver, query, onChange }: ListProps) {
 
   return (
     <div className="request-filters" role="search" aria-label="Find requests">
-      <div className="field search-field">
-        <label htmlFor="search">Search requests</label>
-        <input id="search" type="search" placeholder="Request # or supplier" value={search}
+      <div className="input-wrap search-field">
+        <Search />
+        <input aria-label="Search requests" type="search" placeholder="Request # or supplier" value={search}
           onChange={event => setSearch(event.target.value)} />
       </div>
       {(!approver || query.decided) && (
-        <div className="field">
-          <label htmlFor="status">Status</label>
-          <select id="status" value={query.status}
+        <div className="input-wrap">
+          <ListFilter />
+          <select aria-label="Status" value={query.status}
             onChange={event => onChange({ ...query, status: event.target.value as RequestQuery['status'], page: 0 })}>
             <option value="">All statuses</option>
             {statuses.map(status => <option key={status} value={status}>{statusLabels[status]}</option>)}
           </select>
+          <ChevronDown />
         </div>
       )}
-      <div className="field">
-        <label htmlFor="sort">Last updated</label>
-        <select id="sort" value={query.sort}
+      <div className="input-wrap">
+        <ArrowDownUp />
+        <select aria-label="Last updated" value={query.sort}
           onChange={event => onChange({ ...query, sort: event.target.value as RequestQuery['sort'], page: 0 })}>
           <option value="newest">Newest first</option>
           <option value="oldest">Oldest first</option>
         </select>
+        <ChevronDown />
       </div>
-      <button className="link-button" onClick={reset}>Reset filters</button>
+      <button className="link-button reset" onClick={reset}
+        disabled={!search && !query.status && query.sort === initialQuery.sort && query.page === 0}>
+        <RotateCcw />Reset filters
+      </button>
     </div>
   )
 }
@@ -127,32 +192,38 @@ function RequestList({ approver, query, onChange, onOpen }: ListProps & { onOpen
   const { items, page, size, totalItems } = result
   if (items.length === 0) {
     if (query.search || query.status) {
-      return <p role="status" className="panel empty-message">No requests match your filters.</p>
+      return <p role="status" className="empty-message"><SearchX />No requests match your filters.</p>
     }
     const emptyMessage = approver
       ? (query.decided ? 'No decisions have been recorded yet.' : 'No requests are awaiting a decision.')
       : 'You haven’t created a purchase request yet.'
-    return <p className="panel empty-message">{emptyMessage}</p>
+    return <p className="empty-message"><Inbox />{emptyMessage}</p>
   }
 
   const totalPages = Math.ceil(totalItems / size)
   return (
     <div className="table-panel">
       <div className="table-scroll">
-        <table className="request-table">
+        <table className="request-table requests">
           <thead><tr>
             <th scope="col">Request</th>
             {approver && <th scope="col">Requester</th>}
-            <th scope="col">Supplier</th><th scope="col">Status</th><th scope="col">Total</th>
+            <th scope="col">Supplier</th><th scope="col">Status</th><th className="amount" scope="col">Total</th>
+            <th aria-label="Open request" />
           </tr></thead>
           <tbody>
             {items.map(request => (
               <tr key={request.id}>
-                <th scope="row"><button className="link-button" onClick={() => onOpen(request.id)}>Request #{request.id}</button></th>
-                {approver && <td>{request.requesterName}</td>}
-                <td>{request.supplierName}</td>
-                <td><RequestStatus status={request.status} /></td>
-                <td className="money">{formatMyr(request.total)}</td>
+                <th scope="row">
+                  <button className="open-request" onClick={() => onOpen(request.id)}>
+                    <FileText />Request #{request.id}
+                  </button>
+                </th>
+                {approver && <td className="requester">{request.requesterName}</td>}
+                <td className="supplier">{request.supplierName}</td>
+                <td className="state"><RequestStatus status={request.status} /></td>
+                <td className="money amount">{formatMyr(request.total)}</td>
+                <td className="row-arrow"><ChevronRight /></td>
               </tr>
             ))}
           </tbody>
@@ -162,38 +233,51 @@ function RequestList({ approver, query, onChange, onOpen }: ListProps & { onOpen
         <span className="muted" aria-live="polite">
           {page * size + 1}–{page * size + items.length} of {totalItems} {totalItems === 1 ? 'request' : 'requests'}
         </span>
-        {totalPages > 1 && (
-          <div>
-            <button className="button outline" disabled={page === 0}
-              onClick={() => onChange({ ...query, page: page - 1 })}>Previous</button>
-            <span>Page {page + 1} of {totalPages}</span>
-            <button className="button outline" disabled={page + 1 >= totalPages}
-              onClick={() => onChange({ ...query, page: page + 1 })}>Next</button>
-          </div>
-        )}
+        <div>
+          <button className="button outline" aria-label="Previous" disabled={page === 0}
+            onClick={() => onChange({ ...query, page: page - 1 })}><ChevronLeft /></button>
+          <span>Page {page + 1} of {totalPages}</span>
+          <button className="button outline" aria-label="Next" disabled={page + 1 >= totalPages}
+            onClick={() => onChange({ ...query, page: page + 1 })}><ChevronRight /></button>
+        </div>
       </nav>
     </div>
   )
 }
 
-function RequestScreen({ id, approver, suppliers, onBack }: { id?: number; approver: boolean; suppliers: Supplier[]; onBack: () => void }) {
+function RequestScreen({ id, approver, suppliers }: { id?: number; approver: boolean; suppliers: Supplier[] }) {
+  const navigate = useNavigate()
+  const { state } = useLocation()
   const [request, setRequest] = useState<RequestDetail | null>(null)
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState(0)
 
+  function onBack() {
+    if (state?.fromList) navigate(-1)
+    else navigate('/requests', { replace: true })
+  }
+
+  function onSaved(updated: RequestDetail) {
+    setRequest(updated)
+    if (id === undefined) navigate(`/requests/${updated.summary.id}`, { replace: true, state })
+  }
+
   useEffect(() => {
-    if (id === undefined) return
+    if (id === undefined || request?.summary.id === id) return
+    setError('')
     const controller = new AbortController()
-    readRequest(id, controller.signal).then(setRequest).catch((failure: Error) => {
+    readRequest(id, controller.signal).then(detail => {
+      if (!controller.signal.aborted) setRequest(detail)
+    }).catch((failure: Error) => {
       if (!controller.signal.aborted) setError(failure.message)
     })
     return () => controller.abort()
-  }, [id, attempt])
+  }, [id, attempt, request?.summary.id])
 
-  if (id !== undefined && request === null) {
+  if (id !== undefined && request?.summary.id !== id) {
     return (
       <section>
-        <button className="link-button back-button" onClick={onBack}>Back to requests</button>
+        <button className="link-button back-button" onClick={onBack}><ArrowLeft />Back to requests</button>
         {error ? (
           <div className="panel">
             <p className="error" role="alert">{error}</p>
@@ -209,5 +293,5 @@ function RequestScreen({ id, approver, suppliers, onBack }: { id?: number; appro
       onBack={onBack} onDecision={setRequest} onReload={() => { setRequest(null); setAttempt(attempt + 1) }} />
   }
 
-  return <DraftEditor request={request} suppliers={suppliers} onBack={onBack} onSaved={setRequest} />
+  return <DraftEditor request={request} suppliers={suppliers} onBack={onBack} onSaved={onSaved} />
 }

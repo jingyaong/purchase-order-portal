@@ -63,6 +63,18 @@ class PurchaseOrderWorkflowTest {
     }
 
     @Test
+    void bookmarksLoadTheFrontendButApiDataStillRequiresSignIn() throws Exception {
+        var visitor = new PortalClient(port);
+        for (String path : List.of("/requests", "/requests?status=DRAFT", "/requests/new", "/requests/7", "/orders/3")) {
+            var page = visitor.get(path);
+            assertThat(page.statusCode()).as(path).isEqualTo(200);
+            assertThat(page.body()).contains("id=\"root\"");
+        }
+        assertThat(visitor.get(requestPath(7)).statusCode()).isEqualTo(401);
+        assertThat(visitor.get(orderPath(3)).statusCode()).isEqualTo(401);
+    }
+
+    @Test
     void swaggerIsDisabledOutsideTheDocsProfile() throws Exception {
         var requester = signIn(REQUESTER);
         assertThat(requester.get("/v3/api-docs").statusCode()).isEqualTo(404);

@@ -1,9 +1,13 @@
 import { useEffect, useState } from 'react'
-import type { SubmitEvent } from 'react'
+import { LogOut, PackageCheck } from 'lucide-react'
+import '@fontsource-variable/dm-sans'
 import { createRoot } from 'react-dom/client'
+import { BrowserRouter, useNavigate } from 'react-router'
 import { readSession, readSuppliers, signIn, signOut } from './api'
 import type { Account, Supplier } from './api'
 import { RequestWorkspace } from './RequestWorkspace'
+import { SignInPanel } from './SignInPanel'
+import warehouse from './warehouse.webp'
 import './styles.css'
 
 type View =
@@ -16,6 +20,7 @@ const roleLabels: Record<Account['role'], string> = {
 }
 
 function App() {
+  const navigate = useNavigate()
   const [view, setView] = useState<View>({ screen: 'loading' })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -41,13 +46,11 @@ function App() {
     return () => controller.abort()
   }, [])
 
-  async function handleSignIn(event: SubmitEvent<HTMLFormElement>) {
-    event.preventDefault()
-    const data = new FormData(event.currentTarget)
+  async function handleSignIn(email: string, password: string) {
     setBusy(true)
     setError('')
     try {
-      await signIn(String(data.get('email')), String(data.get('password')))
+      await signIn(email, password)
       await loadWorkspace()
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Could not sign in. Try again.')
@@ -62,6 +65,7 @@ function App() {
     try {
       await signOut()
       setView({ screen: 'signed-out' })
+      navigate('/', { replace: true })
     } catch {
       setError('Could not sign out. Try again.')
     } finally {
@@ -69,15 +73,42 @@ function App() {
     }
   }
 
+  const brand = <div className="brand"><span className="brand-mark"><PackageCheck /></span>Purchase Order Portal</div>
+
+  if (view.screen === 'signed-out') {
+    return (
+      <main className="login">
+        <div className="login-art">
+          {brand}
+          <img src={warehouse} alt="" width="1254" height="1254" />
+          <div className="login-copy">
+            <h2>From request to approval.</h2>
+            <p>Create requests, track decisions and view your purchase orders in one place.</p>
+          </div>
+        </div>
+        <SignInPanel onSignIn={handleSignIn} busy={busy} error={error} />
+      </main>
+    )
+  }
+
   return (
     <>
       <header className="topbar">
         <div className="topbar-content">
-          <div className="brand"><span className="brand-mark" aria-hidden="true">PO</span>Purchase Order Portal</div>
+          {brand}
           {view.screen === 'workspace' && (
-            <button className="button secondary" onClick={handleSignOut} disabled={busy}>
-              {busy ? 'Signing out…' : 'Sign out'}
-            </button>
+            <div className="account">
+              <span className="avatar" aria-hidden="true">
+                {view.account.displayName.split(/\s+/).slice(0, 2).map(name => name[0]).join('')}
+              </span>
+              <div className="identity">
+                <strong>{view.account.displayName}</strong>
+                <span>{roleLabels[view.account.role]}</span>
+              </div>
+              <button className="sign-out" onClick={handleSignOut} disabled={busy} aria-label="Sign out">
+                <LogOut /><span>{busy ? 'Signing out…' : 'Sign out'}</span>
+              </button>
+            </div>
           )}
         </div>
       </header>
@@ -90,22 +121,8 @@ function App() {
             <button className="button primary" onClick={() => void loadWorkspace()}>Try again</button>
           </section>
         )}
-        {view.screen === 'signed-out' && (
-          <section className="panel" aria-labelledby="sign-in-title">
-            <h1 id="sign-in-title">Sign in</h1>
-            <form onSubmit={handleSignIn}>
-              <label htmlFor="email">Email</label>
-              <input id="email" name="email" type="email" autoComplete="username" required />
-              <label htmlFor="password">Password</label>
-              <input id="password" name="password" type="password" autoComplete="current-password" required />
-              {error && <p className="error" role="alert">{error}</p>}
-              <button className="button primary" type="submit" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
-            </form>
-          </section>
-        )}
         {view.screen === 'workspace' && (
           <>
-            <p className="account">{view.account.displayName} · {roleLabels[view.account.role]}</p>
             {error && <p className="error" role="alert">{error}</p>}
             <RequestWorkspace role={view.account.role} suppliers={view.suppliers} />
           </>
@@ -115,4 +132,4 @@ function App() {
   )
 }
 
-createRoot(document.getElementById('root')!).render(<App />)
+createRoot(document.getElementById('root')!).render(<BrowserRouter><App /></BrowserRouter>)
